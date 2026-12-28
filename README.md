@@ -90,65 +90,59 @@ uv run pytest -v
 
 ### Linux x86_64 / Cloudera CML (CPU-Only)
 
-#### CML via Repo Source Code + Internal Nexus (Recommended)
+#### CML via Repo Source Code (100% Offline — Bundled `wheels/` + `models/`)
 
-Use this when CML cannot download GitHub Release `.tar` archives or access Hugging Face, and only allows repository source code (`git clone` or GitHub **Code → Download ZIP**) plus an internal Nexus PyPI mirror.
-
-The repository already bundles:
+Use this when CML cannot download GitHub Release `.tar` archives, access Hugging Face, or rely on an internal Nexus mirror. Everything needed for Linux x86_64 + CPython 3.10 (glibc 2.27 or later) is bundled inside the repo (`git clone` or GitHub **Code → Download ZIP**):
 - **TabICLv2 checkpoint** split into 3 files under `models/` (`tabicl-classifier-v2-20260212.ckpt.part00`..`part02`, BSD-3-Clause), which auto-reassembles and SHA-256 verifies on the first run.
-- **CPU-only PyTorch wheel** (`torch-2.6.0+cpu-cp310-cp310-linux_x86_64.whl`, glibc 2.27 compatible, BSD-3-Clause) split into 5 files under `wheels/` (`part00`..`part04`, ~170 MB total), avoiding the ~3 GB CUDA PyTorch download from standard PyPI Nexus.
+- **All 71 Linux x86_64 CPython 3.10 wheels** under `wheels/` (runtime dependencies including split `torch==2.6.0+cpu` in `part00`..`part04`, `hatchling`/`editables` for `-e .`, and `ipykernel` for notebooks) — **zero Nexus and zero internet required**.
 
-Linux x86_64 with glibc 2.27 or later is required. The system `python` can stay at **2.7.18** while `uv` manages **CPython 3.10**.
+The system `python` can stay at **2.7.18** or **3.7.9** while `.venv` uses any existing **Python 3.10** on the pod (e.g., a Conda env like `/home/cdsw/miniconda3/envs/kedro_py310/bin/python`).
 
-**1. Verify uv-managed Python 3.10 and discover your Nexus URL (optional):**
-
-```bash
-python --version
-uv python list --only-installed
-uv python find --offline --managed-python 3.10
-cat /etc/pip.conf ~/.config/pip/pip.conf 2>/dev/null || true
-```
-
-**2. Reassemble the bundled CPU PyTorch wheel and install remaining lightweight dependencies via internal Nexus.**
-
-- **Option A — `uv venv` + `ensurepip` + `pip install` (uses existing CML `pip.conf` Nexus):**
-  Do **not** use `uv venv --seed` (it fails without external PyPI). Prefix with `PIP_USER=0` because Cloudera CML sets `user = true` by default (which fails inside `.venv`). Installing `torch==2.6.0+cpu` first satisfies `torch>=2.2.0,<2.7.0` in `requirements-cml.txt`, so the second command will not overwrite it with CUDA PyTorch.
+**1. Reassemble the bundled CPU PyTorch wheel and verify checksums:**
 
 ```bash
 cat wheels/torch-2.6.0+cpu-cp310-cp310-linux_x86_64.whl.part* > wheels/torch-2.6.0+cpu-cp310-cp310-linux_x86_64.whl
 (cd wheels && sha256sum -c SHA256SUMS)
-
-uv venv .venv --python 3.10 --no-python-downloads
-.venv/bin/python -m ensurepip --default-pip
-PIP_USER=0 .venv/bin/pip install --no-cache-dir wheels/torch-2.6.0+cpu-cp310-cp310-linux_x86_64.whl
-PIP_USER=0 .venv/bin/pip install --no-cache-dir -r requirements-cml.txt
-uv run --no-sync python -c "import torch, pyarrow, lightgbm, tabicl; print(torch.__version__, torch.version.cuda, pyarrow.__version__)"
 ```
 
-If `pip.conf` is not preconfigured, add `-i https://<your-nexus>/repository/pypi-group/simple` (and `--trusted-host <your-nexus>` if using HTTP or self-signed TLS) to the `pip install` line, or inspect `.venv/bin/pip config list`.
-
-- **Option B — `uv pip install` with internal Nexus (parallel downloads, faster than pip):**
-  Reassemble `wheels/torch-2.6.0+cpu-cp310-cp310-linux_x86_64.whl` first (as in Option A), then pass `--find-links wheels` so `uv` uses the local CPU wheel instead of pulling CUDA PyTorch from Nexus:
+Check your available Python 3.10 interpreter (if `uv python find` reports none, check `conda env list` or pass the Conda Python path directly):
 
 ```bash
-export UV_DEFAULT_INDEX="https://<your-nexus>/repository/pypi-group/simple"
-export UV_NATIVE_TLS=true   # if Nexus uses an internal corporate CA
-uv venv .venv --python 3.10 --no-python-downloads
-uv pip install --python .venv/bin/python --no-cache --default-index "$UV_DEFAULT_INDEX" --native-tls \
-  --find-links wheels wheels/torch-2.6.0+cpu-cp310-cp310-linux_x86_64.whl -r requirements-cml.txt
-uv run --no-sync python -c "import torch, pyarrow, lightgbm, tabicl; print(torch.__version__, torch.version.cuda, pyarrow.__version__)"
+uv python find --offline 3.10 || conda env list
+```
+
+**2. Create `.venv` and install everything 100% offline from `wheels/`.** Replace `/path/to/python3.10` with your Python 3.10 binary (e.g., `/home/cdsw/miniconda3/envs/kedro_py310/bin/python`).
+
+- **Option A — `uv pip install` (Recommended: ignores broken `pip.conf`, avoids `PIP_USER`, fastest):**
+
+```bash
+uv venv .venv --python /path/to/python3.10 --no-python-downloads
+uv pip install --python .venv/bin/python --offline --no-cache --no-index --find-links wheels \
+  -r requirements-cml.txt ipykernel
+uv run --no-sync python -c "import torch, pyarrow, lightgbm, tabicl, ipykernel; print(torch.__version__, torch.version.cuda, pyarrow.__version__)"
+```
+
+- **Option B — `.venv/bin/pip install` (100% offline, ignores broken Nexus `pip.conf`):**
+  Prefix with `PIP_USER=0` because Cloudera CML sets `user = true` by default (which fails inside `.venv`).
+
+```bash
+uv venv .venv --python /path/to/python3.10 --no-python-downloads
+.venv/bin/python -m ensurepip --default-pip
+PIP_USER=0 .venv/bin/pip install --no-cache-dir --no-index --find-links wheels \
+  -r requirements-cml.txt ipykernel
+uv run --no-sync python -c "import torch, pyarrow, lightgbm, tabicl, ipykernel; print(torch.__version__, torch.version.cuda, pyarrow.__version__)"
 ```
 
 Expected output for both options: `2.6.0+cpu None 20.0.0`.
 
-**3. Run an offline CPU smoke test.** Always use `uv run --no-sync` after Nexus install so `uv` does not contact external `pypi.org`:
+**3. Run an offline CPU smoke test.** Always use `uv run --no-sync` so `uv` does not contact external `pypi.org`:
 
 ```bash
 HF_HUB_OFFLINE=1 uv run --no-sync run_experiment.py --offline --device cpu \
   --n-train 500 --n-oot 500 --n-jobs 2 --n-estimators 1
 ```
 
-Open `artifacts/report.md` to verify results. Optional manual reassembly and checksum verification:
+Open `artifacts/report.md` to verify results. Optional manual checkpoint reassembly and verification:
 
 ```bash
 cat models/tabicl-classifier-v2-20260212.ckpt.part* > models/tabicl-classifier-v2-20260212.ckpt
@@ -193,13 +187,7 @@ Run all `sample_data/` and README benchmarks interactively and offline (no Huggi
 | `notebooks/03_taiwan_credit_default.ipynb` | README §3, `taiwan_credit_default.parquet` (4-way + `p × limit_bal` lift) | `400`, `2000` | `artifacts/notebooks/03_credit_default/` |
 | `notebooks/04_cml_cpu_profiling.ipynb` | README §4, isolated CPU Peak RSS & `kv` vs `repr` trade-off | `5k` (`kv`, `repr`, `lgbm`) | `artifacts/notebooks/04_cpu_benchmark/` |
 
-To use `.venv` as a Jupyter / VS Code kernel on CML:
-
-```bash
-PIP_USER=0 .venv/bin/pip install --no-cache-dir ipykernel
-```
-
-Then select `.venv/bin/python` as the notebook kernel.
+`ipykernel` is already included in the offline CML install commands above — just select `.venv/bin/python` as the Jupyter / VS Code notebook kernel. (If you installed without `ipykernel`, run `PIP_USER=0 .venv/bin/pip install --no-cache-dir --no-index --find-links wheels ipykernel`.)
 
 ### 1. Single-Dataset Experiment & Scored Export (`run_experiment.py`)
 
@@ -336,6 +324,7 @@ notebooks/
 
 wheels/
 ├── torch-2.6.0+cpu-cp310-cp310-linux_x86_64.whl.part00..part04 # Split CPU PyTorch wheel (BSD-3-Clause)
+├── *.whl                # All 70 remaining Linux x86_64 cp310 wheels (runtime, hatchling/editables, ipykernel)
 ├── PyTorch-LICENSE.txt
 └── SHA256SUMS
 ```
