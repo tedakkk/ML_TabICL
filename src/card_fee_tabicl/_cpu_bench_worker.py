@@ -150,6 +150,7 @@ def main(argv: list[str]) -> None:
             batch_size=batch_size,
             kv_cache=kv_arg,
             checkpoint_version=TABICL_V2_CHECKPOINT,
+            model_path=os.environ.get("TABICL_MODEL_PATH"),
             device="cpu",
             allow_auto_download=allow_auto_download,
             random_state=seed,

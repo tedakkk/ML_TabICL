@@ -1,0 +1,12 @@
+[project]
+name = "ml-tabicl-cml"
+version = "0.1.0"
+requires-python = ">=3.10,<3.11"
+dependencies = ["card-fee-tabicl==0.1.0"]
+
+[tool.uv]
+offline = true
+no-index = true
+find-links = ["wheels"]
+python-downloads = "never"
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]

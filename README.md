@@ -90,7 +90,9 @@ uv run pytest -v
 
 ### Linux x86_64 / Cloudera CML (CPU-Only)
 
-For CML with glibc 2.27, use the updated project files and `uv.lock` together.
+**No internet on CML?** Download the [offline uv release](https://github.com/tedakkk/ML_TabICL/releases/tag/cml-uv-v1) and follow the [offline instructions](deploy/cml/README.md). The release includes a separate local-only lockfile, wheels, sample data and model weights.
+
+For connected CML with glibc 2.27, use the updated project files and `uv.lock` together.
 Run from the repository root:
 
 ```bash
