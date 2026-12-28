@@ -90,7 +90,44 @@ uv run pytest -v
 
 ### Linux x86_64 / Cloudera CML (CPU-Only)
 
-**No internet on CML?** Download the [offline uv release](https://github.com/tedakkk/ML_TabICL/releases/tag/cml-uv-v1) and follow the [offline instructions](deploy/cml/README.md). The release includes a separate local-only lockfile, wheels, sample data and model weights.
+#### Offline CML with uv-managed Python 3.10
+
+Download [ML_TabICL_CML_uv_py310.tar](https://github.com/tedakkk/ML_TabICL/releases/download/cml-uv-v1/ML_TabICL_CML_uv_py310.tar) on a connected machine and transfer it to a fresh writable directory on CML. The archive includes the Linux wheels, offline lockfile, sample data and model weights. GitHub's source ZIP lacks the wheels and weights.
+
+**1. Check Python on CML.** Linux x86_64 with glibc 2.27 or later is required. The system `python` can stay at **2.7.18**. This bundle uses **CPython 3.10** already installed through uv.
+
+```bash
+python --version
+uv python list --only-installed
+uv python find --offline --managed-python 3.10
+```
+
+If the last command cannot find Python 3.10, make it available to the current CML user before continuing. The bundle disables Python downloads.
+
+**2. Install once from the local wheels.** Run these commands in the directory containing the archive.
+
+```bash
+tar -xf ML_TabICL_CML_uv_py310.tar
+cd ML_TabICL
+sha256sum -c SHA256SUMS
+uv sync --python 3.10 --offline --locked
+uv run --offline --locked python --version
+```
+
+Check that all files pass verification and the last command prints `Python 3.10.x`. Use `uv run` to select the project's `.venv` even when plain `python` still runs 2.7.18.
+
+**3. Run a small CPU experiment.** In each new terminal, enter the extracted `ML_TabICL` directory and repeat both exports.
+
+```bash
+export TABICL_MODEL_PATH="$PWD/models/tabicl-classifier-v2-20260212.ckpt"
+export HF_HUB_OFFLINE=1
+uv run --offline --locked run_experiment.py --offline --device cpu \
+  --n-train 500 --n-oot 500 --n-jobs 2 --n-estimators 1
+```
+
+Open `artifacts/report.md` to check the results. The first `--offline` keeps uv offline. The second disables model downloads. See the [offline guide](deploy/cml/README.md) for local Parquet input.
+
+#### Connected CML
 
 For connected CML with glibc 2.27, use the updated project files and `uv.lock` together.
 Run from the repository root:
