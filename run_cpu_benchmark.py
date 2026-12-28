@@ -45,6 +45,7 @@ def main() -> None:
     parser.add_argument("--n-estimators", type=int, default=4)
     parser.add_argument("--batch-size", type=int, default=2)
     parser.add_argument("--score-chunk-size", type=int, default=2000)
+    parser.add_argument("--model-path", type=Path, default=None, help="Local TabICLv2 checkpoint path")
     parser.add_argument("--offline", action="store_true", help="Disable Hugging Face auto-download")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/cpu_benchmark"))
@@ -61,6 +62,7 @@ def main() -> None:
         batch_size=args.batch_size,
         score_chunk_size=args.score_chunk_size,
         seed=args.seed,
+        model_path=args.model_path,
         allow_auto_download=not args.offline,
     )
     print(out["report_md"])

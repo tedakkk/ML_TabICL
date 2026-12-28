@@ -14,6 +14,7 @@ from card_fee_tabicl import (
     evaluate_ranking,
     filter_eligible_pool,
     generate_card_fee_dataset,
+    resolve_tabicl_model_path,
 )
 from card_fee_tabicl.data import METADATA_AND_TARGET_COLS
 
@@ -63,6 +64,8 @@ def test_tabicl_v2_end_to_end_smoke() -> None:
 
     clf = TabICLClassifier(
         n_estimators=2,
+        model_path=resolve_tabicl_model_path(),
+        allow_auto_download=False,
         checkpoint_version=TABICL_V2_CHECKPOINT,
         random_state=13,
     )

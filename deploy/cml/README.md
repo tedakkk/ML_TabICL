@@ -1,6 +1,8 @@
 # Offline CML installation with uv
 
-Download [ML_TabICL_CML_uv_py310.tar](https://github.com/tedakkk/ML_TabICL/releases/download/cml-uv-v1/ML_TabICL_CML_uv_py310.tar) on a connected machine and transfer it to a fresh writable directory on CML. The archive includes the Linux wheels, offline lockfile, sample data and model weights. GitHub's source ZIP lacks the wheels and weights.
+> **Have an internal Nexus PyPI mirror?** You can install directly from repo source code (with bundled split weights in `models/`) instead of downloading this `.tar` archive — see [README.md](../../README.md#cml-via-repo-source-code--internal-nexus-recommended).
+
+Download [ML_TabICL_CML_uv_py310.tar](https://github.com/tedakkk/ML_TabICL/releases/download/cml-uv-v1/ML_TabICL_CML_uv_py310.tar) on a connected machine and transfer it to a fresh writable directory on CML. The archive includes the Linux wheels, offline lockfile, sample data and model weights. GitHub's source ZIP includes the split model weights under `models/`, but lacks the offline Python wheels.
 
 **1. Check Python on CML.** Linux x86_64 with glibc 2.27 or later is required. The system `python` can stay at **2.7.18**. This bundle uses **CPython 3.10** already installed through uv.
 

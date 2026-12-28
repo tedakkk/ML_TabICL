@@ -38,7 +38,8 @@ from .metrics import (
     evaluate_ranking,
     format_report,
 )
-from .pipeline import TABICL_V2_CHECKPOINT, run_oot_experiment
+from .model_store import TABICL_V2_CHECKPOINT, resolve_tabicl_model_path
+from .pipeline import run_oot_experiment
 from .real_bank import (
     DEFAULT_REAL_BANK_TRAIN_SIZES,
     REAL_BANK_CATEGORICAL_COLS,
@@ -95,6 +96,7 @@ __all__ = [
     "load_uci_bank_marketing",
     "predict_proba_chunked",
     "resolve_kv_cache_mode",
+    "resolve_tabicl_model_path",
     "run_cpu_benchmark",
     "run_credit_default_benchmark",
     "run_oot_experiment",

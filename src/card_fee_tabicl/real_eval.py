@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import time
 from pathlib import Path
 from typing import Any
@@ -13,7 +12,8 @@ from sklearn.metrics import brier_score_loss
 from tabicl import TabICLClassifier
 
 from .metrics import compare_predictions, evaluate_ranking
-from .pipeline import TABICL_V2_CHECKPOINT, _fit_predict_lgbm, _fit_predict_lgbm_tuned
+from .model_store import TABICL_V2_CHECKPOINT, resolve_tabicl_model_path
+from .pipeline import _fit_predict_lgbm, _fit_predict_lgbm_tuned
 from .runtime import predict_proba_chunked, resolve_kv_cache_mode, stratified_subsample
 
 
@@ -67,7 +67,7 @@ def evaluate_real_regime(
     else:
         realized_value = y_test.astype(float)
 
-    effective_model_path = model_path or os.environ.get("TABICL_MODEL_PATH")
+    effective_model_path = resolve_tabicl_model_path(model_path)
     resolved_kv = resolve_kv_cache_mode(
         kv_cache,
         n_train_rows=len(tabicl_train_df),

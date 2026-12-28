@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -24,14 +23,13 @@ from .data import (
     load_card_fee_dataset,
 )
 from .metrics import compare_predictions, evaluate_ranking, format_report
+from .model_store import TABICL_V2_CHECKPOINT, resolve_tabicl_model_path
 from .runtime import (
     configure_cpu_threads,
     predict_proba_chunked,
     resolve_kv_cache_mode,
     stratified_subsample,
 )
-
-TABICL_V2_CHECKPOINT = "tabicl-classifier-v2-20260212.ckpt"
 
 SCORED_META_COLS = [
     "card_id",
@@ -187,8 +185,6 @@ def run_oot_experiment(
     X_oot = oot_df[FEATURE_COLS]
     billed_af_oot = pd.to_numeric(oot_df["billed_af_hkd"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
 
-    effective_model_path = model_path or os.environ.get("TABICL_MODEL_PATH")
-
     t0 = time.perf_counter()
     if load_model_path is not None:
         tabicl = TabICLClassifier.load(load_model_path, device=device)
@@ -197,6 +193,7 @@ def run_oot_experiment(
         t_fit = time.perf_counter() - t0
         resolved_kv: bool | str = getattr(tabicl, "cache_mode_", None) or False
     else:
+        effective_model_path = resolve_tabicl_model_path(model_path)
         X_train = tabicl_train_df[FEATURE_COLS]
         y_train = tabicl_train_df["y_pay_and_retain"].to_numpy(dtype=int)
         resolved_kv = resolve_kv_cache_mode(

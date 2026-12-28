@@ -6,29 +6,16 @@ readme = "README.md"
 requires-python = ">=3.10,<3.13"
 dependencies = [
     "tabicl>=2.0.0",
-    "torch>=2.2.0",
+    # CML x86_64 has glibc 2.27. Standard PyPI torch<2.7 (2.6.0, manylinux1) and pyarrow<21 (20.0.0, manylinux_2_17)
+    # work with internal Nexus/PyPI mirrors without external download.pytorch.org access.
+    "torch>=2.2.0; sys_platform != 'linux' or platform_machine != 'x86_64'",
+    "torch>=2.2.0,<2.7.0; sys_platform == 'linux' and platform_machine == 'x86_64'",
     "lightgbm>=4.5.0",
     "pandas>=2.1.2",
-    "pyarrow>=15.0.0",
+    "pyarrow>=15.0.0; sys_platform != 'linux' or platform_machine != 'x86_64'",
+    "pyarrow>=15.0.0,<21.0.0; sys_platform == 'linux' and platform_machine == 'x86_64'",
     # Work around macOS 27 dyld error on scipy 1.15.3 (_spropack __thread_bss offset) on Python 3.10.
     "scipy==1.14.1; sys_platform == 'darwin' and python_version < '3.11'",
-]
-
-# CML x86_64 has glibc 2.27. Newer CPU and Arrow wheels require 2.28.
-[tool.uv]
-constraint-dependencies = [
-    "torch==2.6.0+cpu; sys_platform == 'linux' and platform_machine == 'x86_64'",
-    "pyarrow==20.0.0; sys_platform == 'linux' and platform_machine == 'x86_64'",
-]
-
-[[tool.uv.index]]
-name = "pytorch-cpu"
-url = "https://download.pytorch.org/whl/cpu"
-explicit = true
-
-[tool.uv.sources]
-torch = [
-    { index = "pytorch-cpu", marker = "sys_platform == 'linux'" },
 ]
 
 [dependency-groups]

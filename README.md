@@ -90,58 +90,77 @@ uv run pytest -v
 
 ### Linux x86_64 / Cloudera CML (CPU-Only)
 
-#### Offline CML with uv-managed Python 3.10
+#### CML via Repo Source Code + Internal Nexus (Recommended)
 
-Download [ML_TabICL_CML_uv_py310.tar](https://github.com/tedakkk/ML_TabICL/releases/download/cml-uv-v1/ML_TabICL_CML_uv_py310.tar) on a connected machine and transfer it to a fresh writable directory on CML. The archive includes the Linux wheels, offline lockfile, sample data and model weights. GitHub's source ZIP lacks the wheels and weights.
+Use this when CML cannot download GitHub Release `.tar` archives or access Hugging Face, and only allows repository source code (`git clone` or GitHub **Code → Download ZIP**) plus an internal Nexus PyPI mirror.
 
-**1. Check Python on CML.** Linux x86_64 with glibc 2.27 or later is required. The system `python` can stay at **2.7.18**. This bundle uses **CPython 3.10** already installed through uv.
+The repository already bundles the TabICLv2 checkpoint split into 3 files under `models/` (`tabicl-classifier-v2-20260212.ckpt.part00`..`part02`, BSD-3-Clause). On the first run, the pipeline automatically reassembles and SHA-256 verifies `models/tabicl-classifier-v2-20260212.ckpt` — no GitHub Release archive, Hugging Face access, or `TABICL_MODEL_PATH` export is required.
+
+Linux x86_64 with glibc 2.27 or later is required. The system `python` can stay at **2.7.18** while `uv` manages **CPython 3.10**.
+
+**1. Verify uv-managed Python 3.10 and discover your Nexus URL (optional):**
 
 ```bash
 python --version
 uv python list --only-installed
 uv python find --offline --managed-python 3.10
+cat /etc/pip.conf ~/.config/pip/pip.conf 2>/dev/null || true
 ```
 
-If the last command cannot find Python 3.10, make it available to the current CML user before continuing. The bundle disables Python downloads.
+**2. Install dependencies via internal Nexus.** Both options install standard-PyPI compatible versions (`torch>=2.2.0,<2.7.0` and `pyarrow>=15.0.0,<21.0.0`) with glibc 2.27 support and without needing `https://download.pytorch.org/whl/cpu`.
 
-**2. Install once from the local wheels.** Run these commands in the directory containing the archive.
+- **Option A — `uv venv` + `ensurepip` + `pip install` (uses existing CML `pip.conf` Nexus):**
+  Do **not** use `uv venv --seed` (it fails without external PyPI). Pass `--no-cache-dir` to avoid keeping ~3 GB of wheel cache on CML pods.
 
 ```bash
-tar -xf ML_TabICL_CML_uv_py310.tar
-cd ML_TabICL
-sha256sum -c SHA256SUMS
-uv sync --python 3.10 --offline --locked
-uv run --offline --locked python --version
+uv venv .venv --python 3.10 --no-python-downloads
+.venv/bin/python -m ensurepip --default-pip
+.venv/bin/pip install --no-cache-dir -r requirements-cml.txt
+uv run --no-sync python -c "import torch, pyarrow, lightgbm, tabicl; print(torch.__version__, pyarrow.__version__)"
 ```
 
-Check that all files pass verification and the last command prints `Python 3.10.x`. Use `uv run` to select the project's `.venv` even when plain `python` still runs 2.7.18.
+If `pip.conf` is not preconfigured, add `-i https://<your-nexus>/repository/pypi-group/simple` (and `--trusted-host <your-nexus>` if using HTTP or self-signed TLS) to the `pip install` line, or inspect `.venv/bin/pip config list`.
 
-**3. Run a small CPU experiment.** In each new terminal, enter the extracted `ML_TabICL` directory and repeat both exports.
+- **Option B — Direct `uv sync` with internal Nexus:**
+  Do **not** pass `--locked` or `--frozen` when overriding the index (`--locked` rejects a different index URL, and `--frozen` ignores `UV_DEFAULT_INDEX` and fetches `files.pythonhosted.org`).
 
 ```bash
-export TABICL_MODEL_PATH="$PWD/models/tabicl-classifier-v2-20260212.ckpt"
-export HF_HUB_OFFLINE=1
-uv run --offline --locked run_experiment.py --offline --device cpu \
+export UV_DEFAULT_INDEX="https://<your-nexus>/repository/pypi-group/simple"
+export UV_NATIVE_TLS=true   # if Nexus uses an internal corporate CA
+uv sync --python 3.10 --no-python-downloads --no-cache
+uv run --no-sync python -c "import torch, pyarrow, lightgbm, tabicl; print(torch.__version__, pyarrow.__version__)"
+```
+
+Expected output for both options: `2.6.0 20.0.0` (or another `2.6.x` / `20.0.0` pair mirrored by Nexus).
+
+**3. Run an offline CPU smoke test.** Always use `uv run --no-sync` after Nexus install so `uv` does not contact external `pypi.org`:
+
+```bash
+HF_HUB_OFFLINE=1 uv run --no-sync run_experiment.py --offline --device cpu \
   --n-train 500 --n-oot 500 --n-jobs 2 --n-estimators 1
 ```
 
-Open `artifacts/report.md` to check the results. The first `--offline` keeps uv offline. The second disables model downloads. See the [offline guide](deploy/cml/README.md) for local Parquet input.
-
-#### Connected CML
-
-For connected CML with glibc 2.27, use the updated project files and `uv.lock` together.
-Run from the repository root:
+Open `artifacts/report.md` to verify results. Optional manual reassembly and checksum verification:
 
 ```bash
-uv sync --locked --python 3.10.18
-uv run --locked python -c "import torch, pyarrow, lightgbm, tabicl; print(torch.__version__, pyarrow.__version__, torch.version.cuda)"
+cat models/tabicl-classifier-v2-20260212.ckpt.part* > models/tabicl-classifier-v2-20260212.ckpt
+(cd models && sha256sum -c SHA256SUMS)
 ```
 
-Expected output: `2.6.0+cpu 20.0.0 None`. The Linux x86_64 pins avoid wheels
-that require glibc 2.28. Changing Python alone leaves the incompatible wheels
-in the old lockfile.
+#### Connected Linux / CML (Direct PyPI)
 
-If using pip in a separate virtual environment, run `python -m pip install -r requirements-cml.txt`.
+When direct PyPI access is available, run from the repository root:
+
+```bash
+uv sync --locked --python 3.10
+uv run --locked python -c "import torch, pyarrow, lightgbm, tabicl; print(torch.__version__, pyarrow.__version__)"
+```
+
+Expected output: `2.6.0 20.0.0`. The Linux x86_64 markers in `pyproject.toml` keep wheels compatible with glibc 2.27.
+
+#### Fully Air-Gapped CML (No Nexus)
+
+If CML has no internal Nexus mirror at all, use the pre-packaged offline wheel bundle `ML_TabICL_CML_uv_py310.tar` from the [cml-uv-v1 release](https://github.com/tedakkk/ML_TabICL/releases/tag/cml-uv-v1) and follow [deploy/cml/README.md](deploy/cml/README.md).
 
 ---
 
@@ -270,6 +289,7 @@ Compared against a legacy card-fee baseline (`74,943` cards, `5,277` respondents
 ```text
 src/card_fee_tabicl/
 ├── data.py              # Synthetic 2024/2025 card-fee generator, Parquet/CSV loader & pool filter
+├── model_store.py       # Local TabICLv2 checkpoint discovery & split-part SHA-256 reassembly
 ├── runtime.py           # CML/cgroup CPU detection, thread pinning, KV-cache resolver & chunked scoring
 ├── metrics.py           # AUC, Gini, KS, decile/tier tables, AF revenue Lift, agreement & report formatter
 ├── pipeline.py          # TabICLv2 vs LightGBM/HistGBDT OOT runner & isolated LightGBM launcher
@@ -282,7 +302,7 @@ src/card_fee_tabicl/
 └── _cpu_bench_worker.py # Isolated pure-CPU worker recording true OS Peak RSS (ru_maxrss)
 ```
 
-Tests (`uv run pytest -v`, **16 tests**, all offline except TabICLv2 cached checkpoint):
+Tests (`uv run pytest -v`, **17 tests**, fully offline using bundled `models/` weights):
 - `tests/test_metrics_and_data.py` — legacy baseline math check, pool/leakage hygiene, TabICLv2 smoke
 - `tests/test_cml_runtime.py` — cgroup CPU detection, KV-cache policy, Parquet/CSV loading & offline reload
 - `tests/test_scale_comparison.py` — multi-scale sample generation & LightGBM/TabICLv2 context-cap check

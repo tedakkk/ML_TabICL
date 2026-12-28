@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -10,6 +11,8 @@ from pathlib import Path
 from typing import Any, Sequence
 
 import pandas as pd
+
+from .model_store import resolve_tabicl_model_path
 
 
 @dataclass(frozen=True)
@@ -106,6 +109,7 @@ def run_cpu_benchmark(
     batch_size: int = 2,
     score_chunk_size: int = 2000,
     seed: int = 42,
+    model_path: Path | str | None = None,
     allow_auto_download: bool = True,
 ) -> dict[str, Any]:
     """Execute isolated CPU benchmark cases and save summary CSV + Markdown report."""
@@ -113,11 +117,19 @@ def run_cpu_benchmark(
     out_path = Path(output_dir)
     out_path.mkdir(parents=True, exist_ok=True)
 
+    resolved_model: Path | None = None
+    if any(case.model.strip().lower() == "tabicl" for case in cases):
+        resolved_model = resolve_tabicl_model_path(model_path)
+
     rows: list[dict[str, Any]] = []
     for case in cases:
         if not case.input_path.exists():
             raise FileNotFoundError(f"Benchmark input not found: {case.input_path}")
         max_rows_arg = str(case.max_train_rows if case.max_train_rows and case.max_train_rows > 0 else 0)
+        worker_env: dict[str, str] | None = None
+        if case.model.strip().lower() == "tabicl" and resolved_model is not None:
+            worker_env = dict(os.environ)
+            worker_env["TABICL_MODEL_PATH"] = str(resolved_model)
         proc = subprocess.run(
             [
                 sys.executable,
@@ -136,6 +148,7 @@ def run_cpu_benchmark(
             check=True,
             capture_output=True,
             text=True,
+            env=worker_env,
         )
         metrics = json.loads(proc.stdout.strip().splitlines()[-1])
         rows.append(

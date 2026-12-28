@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
+import stat
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +18,7 @@ from card_fee_tabicl import (
     generate_card_fee_dataset,
     load_card_fee_dataset,
     resolve_kv_cache_mode,
+    resolve_tabicl_model_path,
     run_oot_experiment,
     stratified_subsample,
 )
@@ -203,3 +207,96 @@ def test_cpu_pipeline_parquet_save_and_reload_oot_only(tmp_path: Path) -> None:
     reload_scored = pd.read_parquet(reload_res["artifacts"]["oot_scored"])
     assert len(reload_scored) == len(fit_scored)
     assert np.allclose(reload_scored["p_tabicl"].to_numpy(), fit_scored["p_tabicl"].to_numpy(), atol=1e-5)
+
+
+def test_resolve_tabicl_model_path_precedence_and_parts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ckpt_name = "dummy.ckpt"
+    raw = b"alpha-" * 100 + b"beta-" * 100 + b"gamma"
+    expected_sha = hashlib.sha256(raw).hexdigest()
+    expected_size = len(raw)
+
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    p0 = models_dir / f"{ckpt_name}.part00"
+    p1 = models_dir / f"{ckpt_name}.part01"
+    p0.write_bytes(raw[:500])
+    p1.write_bytes(raw[500:])
+
+    # 1. Explicit model_path overrides env and bundled parts.
+    explicit = tmp_path / "explicit.ckpt"
+    monkeypatch.setenv("TABICL_MODEL_PATH", str(tmp_path / "from_env.ckpt"))
+    assert resolve_tabicl_model_path(explicit, checkpoint_name=ckpt_name, search_dirs=[models_dir]) == explicit
+
+    # 2. TABICL_MODEL_PATH overrides bundled parts.
+    assert resolve_tabicl_model_path(None, checkpoint_name=ckpt_name, search_dirs=[models_dir]) == (
+        tmp_path / "from_env.ckpt"
+    )
+    monkeypatch.delenv("TABICL_MODEL_PATH", raising=False)
+
+    # 3. Reassembles split parts, validates SHA-256, caches merged file, and reuses it.
+    assembled = resolve_tabicl_model_path(
+        None,
+        checkpoint_name=ckpt_name,
+        search_dirs=[models_dir],
+        expected_sha256=expected_sha,
+        expected_size=expected_size,
+    )
+    assert assembled == models_dir / ckpt_name
+    assert assembled.read_bytes() == raw
+    assert list(models_dir.glob("*.tmp")) == []
+
+    # Remove parts to prove subsequent lookup returns cached merged file directly.
+    p0.unlink()
+    p1.unlink()
+    cached_again = resolve_tabicl_model_path(
+        None,
+        checkpoint_name=ckpt_name,
+        search_dirs=[models_dir],
+        expected_sha256=expected_sha,
+        expected_size=expected_size,
+    )
+    assert cached_again == assembled
+
+    # 4. Corrupted part raises ValueError and leaves no .ckpt or .tmp behind.
+    bad_dir = tmp_path / "bad_models"
+    bad_dir.mkdir()
+    (bad_dir / f"{ckpt_name}.part00").write_bytes(raw[:-1] + b"X")
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        resolve_tabicl_model_path(
+            None,
+            checkpoint_name=ckpt_name,
+            search_dirs=[bad_dir],
+            expected_sha256=expected_sha,
+            expected_size=expected_size,
+        )
+    assert not (bad_dir / ckpt_name).exists()
+    assert list(bad_dir.glob("*.tmp")) == []
+
+    # 5. Read-only models dir falls back cleanly to cache_dir.
+    ro_dir = tmp_path / "ro_models"
+    ro_dir.mkdir()
+    (ro_dir / f"{ckpt_name}.part00").write_bytes(raw[:500])
+    (ro_dir / f"{ckpt_name}.part01").write_bytes(raw[500:])
+    fallback_cache = tmp_path / "fallback_cache"
+    orig_mode = ro_dir.stat().st_mode
+    ro_dir.chmod(stat.S_IRUSR | stat.S_IXUSR)
+    try:
+        # Skip if running as root (chmod doesn't block writes for root).
+        if not os.access(ro_dir, os.W_OK):
+            ro_assembled = resolve_tabicl_model_path(
+                None,
+                checkpoint_name=ckpt_name,
+                search_dirs=[ro_dir],
+                expected_sha256=expected_sha,
+                expected_size=expected_size,
+                cache_dir=fallback_cache,
+            )
+            assert ro_assembled == fallback_cache / ckpt_name
+            assert ro_assembled.read_bytes() == raw
+    finally:
+        ro_dir.chmod(orig_mode)
+
+    # 6. Empty search_dirs returns None.
+    empty_dir = tmp_path / "empty_models"
+    empty_dir.mkdir()
+    assert resolve_tabicl_model_path(None, checkpoint_name=ckpt_name, search_dirs=[empty_dir]) is None
