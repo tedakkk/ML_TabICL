@@ -1,6 +1,6 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# git_tablClv2 — TabICLv2 vs LightGBM Banking Benchmark Suite
+# ML_TabICL — TabICLv2 vs LightGBM Banking Benchmark Suite
 
 Runnable **Python 3.10+** benchmark and reference pipeline evaluating **TabICLv2** (`tabicl`, checkpoint `tabicl-classifier-v2-20260212.ckpt`) against **LightGBM** (`LGBMClassifier`, default & regularized early-stopping tuned), **HistGradientBoosting**, and a **50/50 Blend** across:
 
@@ -90,11 +90,19 @@ uv run pytest -v
 
 ### Linux x86_64 / Cloudera CML (CPU-Only)
 
-`pyproject.toml` and `requirements-cml.txt` pull CPU-only PyTorch wheels on Linux (skipping CUDA/NVIDIA/Triton wheels):
+For CML with glibc 2.27, use the updated project files and `uv.lock` together.
+Run from the repository root:
 
 ```bash
-pip install -r requirements-cml.txt
+uv sync --locked --python 3.10.18
+uv run --locked python -c "import torch, pyarrow, lightgbm, tabicl; print(torch.__version__, pyarrow.__version__, torch.version.cuda)"
 ```
+
+Expected output: `2.6.0+cpu 20.0.0 None`. The Linux x86_64 pins avoid wheels
+that require glibc 2.28. Changing Python alone leaves the incompatible wheels
+in the old lockfile.
+
+If using pip in a separate virtual environment, run `python -m pip install -r requirements-cml.txt`.
 
 ---
 
