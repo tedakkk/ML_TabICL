@@ -110,12 +110,12 @@ cat /etc/pip.conf ~/.config/pip/pip.conf 2>/dev/null || true
 **2. Install dependencies via internal Nexus.** Both options install standard-PyPI compatible versions (`torch>=2.2.0,<2.7.0` and `pyarrow>=15.0.0,<21.0.0`) with glibc 2.27 support and without needing `https://download.pytorch.org/whl/cpu`.
 
 - **Option A — `uv venv` + `ensurepip` + `pip install` (uses existing CML `pip.conf` Nexus):**
-  Do **not** use `uv venv --seed` (it fails without external PyPI). Pass `--no-cache-dir` to avoid keeping ~3 GB of wheel cache on CML pods.
+  Do **not** use `uv venv --seed` (it fails without external PyPI). Prefix with `PIP_USER=0` because Cloudera CML sets `user = true` by default (which fails inside `.venv`). Pass `--no-cache-dir` to avoid keeping ~3 GB of wheel cache on CML pods.
 
 ```bash
 uv venv .venv --python 3.10 --no-python-downloads
 .venv/bin/python -m ensurepip --default-pip
-.venv/bin/pip install --no-cache-dir -r requirements-cml.txt
+PIP_USER=0 .venv/bin/pip install --no-cache-dir -r requirements-cml.txt
 uv run --no-sync python -c "import torch, pyarrow, lightgbm, tabicl; print(torch.__version__, pyarrow.__version__)"
 ```
 
@@ -173,6 +173,25 @@ If CML has no internal Nexus mirror at all, use the pre-packaged offline wheel b
 | `run_real_bank_benchmark.py` | Real UCI #222 Bank Marketing 4-way benchmark (stratified + chronological OOT) | `sample_data/uci_bank_marketing.parquet`, `artifacts/real_bank/` |
 | `run_credit_default_benchmark.py` | Real Taiwan Credit Card Default 4-way benchmark (+ `limit_bal` exposure lift) | `sample_data/taiwan_credit_default.parquet`, `artifacts/credit_default/` |
 | `run_cpu_benchmark.py` | Isolated pure-CPU CML `4 / 8 vCPU` latency, throughput & Peak RSS profiling | `artifacts/cpu_benchmark/` |
+
+### Interactive Notebooks (`notebooks/`)
+
+Run all `sample_data/` and README benchmarks interactively and offline (no Hugging Face, UCI, or OpenML downloads). Each notebook auto-detects the repo root even when opened from `notebooks/`, uses bundled `models/` weights, and defaults to `FAST_MODE = True` for quick CPU verification (set `FAST_MODE = False` to reproduce the full README grid).
+
+| Notebook | Covers | Default `FAST_MODE = True` | Outputs |
+| :--- | :--- | :--- | :--- |
+| `notebooks/01_card_fee_samples.ipynb` | README §1, `card_fee_500.csv`, `card_fee_5k.parquet` (`20k`/`100k` when `False`), save & OOT reload | `500` single + reload, `500`/`5k` scale | `artifacts/notebooks/01_card_fee/` |
+| `notebooks/02_uci_bank_marketing.ipynb` | README §2, `uci_bank_marketing.parquet` (4-way + `chrono_oot`) | `400`, `2000`, `chrono_oot` | `artifacts/notebooks/02_uci_bank/` |
+| `notebooks/03_taiwan_credit_default.ipynb` | README §3, `taiwan_credit_default.parquet` (4-way + `p × limit_bal` lift) | `400`, `2000` | `artifacts/notebooks/03_credit_default/` |
+| `notebooks/04_cml_cpu_profiling.ipynb` | README §4, isolated CPU Peak RSS & `kv` vs `repr` trade-off | `5k` (`kv`, `repr`, `lgbm`) | `artifacts/notebooks/04_cpu_benchmark/` |
+
+To use `.venv` as a Jupyter / VS Code kernel on CML:
+
+```bash
+PIP_USER=0 .venv/bin/pip install --no-cache-dir ipykernel
+```
+
+Then select `.venv/bin/python` as the notebook kernel.
 
 ### 1. Single-Dataset Experiment & Scored Export (`run_experiment.py`)
 
@@ -300,9 +319,15 @@ src/card_fee_tabicl/
 ├── credit_default.py    # Taiwan Credit Card Default downloader, loader & exposure-lift benchmark
 ├── cpu_benchmark.py     # CML 4/8 vCPU benchmark orchestrator & pod RAM recommender
 └── _cpu_bench_worker.py # Isolated pure-CPU worker recording true OS Peak RSS (ru_maxrss)
+
+notebooks/
+├── 01_card_fee_samples.ipynb      # Card-fee samples, save/reload & multi-scale comparison
+├── 02_uci_bank_marketing.ipynb    # UCI #222 Bank Marketing 4-way & chronological OOT
+├── 03_taiwan_credit_default.ipynb # Taiwan Credit Card Default 4-way & exposure lift
+└── 04_cml_cpu_profiling.ipynb     # Pure-CPU CML pod Peak RSS & kv/repr profiling
 ```
 
-Tests (`uv run pytest -v`, **17 tests**, fully offline using bundled `models/` weights):
+Tests (`uv run pytest -v`, **18 tests**, fully offline using bundled `models/` weights):
 - `tests/test_metrics_and_data.py` — legacy baseline math check, pool/leakage hygiene, TabICLv2 smoke
 - `tests/test_cml_runtime.py` — cgroup CPU detection, KV-cache policy, Parquet/CSV loading & offline reload
 - `tests/test_scale_comparison.py` — multi-scale sample generation & LightGBM/TabICLv2 context-cap check

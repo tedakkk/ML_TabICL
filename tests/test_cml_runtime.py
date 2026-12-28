@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
+import json
 import os
 import stat
 from pathlib import Path
@@ -300,3 +302,28 @@ def test_resolve_tabicl_model_path_precedence_and_parts(tmp_path: Path, monkeypa
     empty_dir = tmp_path / "empty_models"
     empty_dir.mkdir()
     assert resolve_tabicl_model_path(None, checkpoint_name=ckpt_name, search_dirs=[empty_dir]) is None
+
+
+def test_notebooks_valid_nbformat_and_python_syntax() -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    nb_dir = repo_root / "notebooks"
+    expected = (
+        "01_card_fee_samples.ipynb",
+        "02_uci_bank_marketing.ipynb",
+        "03_taiwan_credit_default.ipynb",
+        "04_cml_cpu_profiling.ipynb",
+    )
+    for name in expected:
+        path = nb_dir / name
+        assert path.is_file(), f"Missing notebook: {path}"
+        nb = json.loads(path.read_text(encoding="utf-8"))
+        assert nb["nbformat"] == 4
+        assert nb["nbformat_minor"] >= 5
+        assert nb["cells"]
+        ids = [cell["id"] for cell in nb["cells"]]
+        assert len(ids) == len(set(ids)), f"Duplicate cell ids in {name}"
+        for cell in nb["cells"]:
+            if cell["cell_type"] == "code":
+                assert cell["outputs"] == []
+                assert cell["execution_count"] is None
+                ast.parse("".join(cell["source"]), filename=f"{name}:{cell['id']}")
