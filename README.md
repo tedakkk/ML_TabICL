@@ -86,7 +86,7 @@ uv run pytest -v
 
 > **macOS notes:**
 > 1. `pyproject.toml` pins `scipy==1.14.1` on macOS + Python 3.10 to avoid a `dyld` load failure in `scipy==1.15.3`.
-> 2. Loading Homebrew `libomp` alongside PyTorch/scikit-learn bundled `libomp` in the same process crashes/deadlocks multi-threaded OpenMP on macOS. `src/card_fee_tabicl/_lgbm_worker.py` and `_cpu_bench_worker.py` isolate LightGBM in a clean subprocess on macOS (while Linux/Windows run LightGBM lazily in-process).
+> 2. Loading Homebrew `libomp` alongside PyTorch/scikit-learn bundled `libomp` in the same process crashes/deadlocks multi-threaded OpenMP on macOS. `src/card_fee_tabicl/lgbm_model/_worker.py` and `src/card_fee_tabicl/benchmarks/_cpu_bench_worker.py` isolate LightGBM in a clean subprocess on macOS (while Linux/Windows run LightGBM lazily in-process).
 
 ### Linux x86_64 / Cloudera CML (CPU-Only)
 
@@ -174,34 +174,109 @@ If CML has no internal Nexus mirror at all, use the pre-packaged offline wheel b
 
 ---
 
-## Operations Guide — All 5 CLI Scripts
+## Operations Guide — CLI Scripts
+
+### TabICLv2-Only Training & Prediction (`train_tabicl.py` / `predict_tabicl.py`)
+
+Use these standalone scripts for generic binary or multiclass tabular datasets with **zero LightGBM / HistGBDT imports**. They infer and persist feature schemas and class labels in a sidecar `.meta.json` file alongside the saved model bundle, normalize nullable pandas dtypes (`StringDtype`, `Int64`, `boolean`), and serialize CPU-safe device state for cross-host reload.
+
+```bash
+# 1. Train and save a TabICLv2-only model bundle (offline using bundled models/)
+uv run python train_tabicl.py \
+  --train-data sample_data/card_fee_500.csv \
+  --target-col y_pay_and_retain \
+  --split-col split --train-split train --val-split oot \
+  --drop-cols card_id,customer_id,snapshot_month,auto_waiver_eligible,paid_af,retained_6m,post_fee_active,realized_af_hkd \
+  --device cpu --n-estimators 4 --batch-size 2 --kv-cache kv --offline \
+  --model-out artifacts/tabicl_only/model.pkl \
+  --metrics-out artifacts/tabicl_only/val_metrics.json
+
+# 2. Reload the saved bundle and predict on labeled or unlabeled Parquet/CSV data
+uv run python predict_tabicl.py \
+  --model artifacts/tabicl_only/model.pkl \
+  --input-data sample_data/card_fee_500.csv \
+  --split-col split --split-value oot \
+  --id-cols card_id,billed_af_hkd \
+  --device cpu --batch-size 2 --score-chunk-size 2000 \
+  --output artifacts/tabicl_only/predictions.parquet
+```
+
+Add `--save-model-weights` to `train_tabicl.py` if the saved `.pkl` will be moved to a host without the local `models/` checkpoint.
+
+### LightGBM-Only Training & Prediction (`train_lgbm.py` / `predict_lgbm.py`)
+
+Use these standalone scripts with **zero `torch` or `tabicl` imports** (supports optional `--tune` and `--temporal-val` early-stopping grid search, feature importance output via `train_lgbm(...)`, and sidecar `.meta.json` schema validation):
+
+```bash
+# 1. Train and save a LightGBM-only model bundle
+uv run python train_lgbm.py \
+  --train-data sample_data/card_fee_500.csv \
+  --target-col y_pay_and_retain \
+  --split-col split --train-split train --val-split oot \
+  --drop-cols card_id,customer_id,snapshot_month,auto_waiver_eligible,paid_af,retained_6m,post_fee_active,realized_af_hkd \
+  --n-estimators 200 --n-jobs 2 \
+  --model-out artifacts/lgbm_only/model.pkl \
+  --metrics-out artifacts/lgbm_only/val_metrics.json
+
+# 2. Reload the saved bundle and predict on labeled or unlabeled Parquet/CSV data
+uv run python predict_lgbm.py \
+  --model artifacts/lgbm_only/model.pkl \
+  --input-data sample_data/card_fee_500.csv \
+  --split-col split --split-value oot \
+  --id-cols card_id,billed_af_hkd \
+  --n-jobs 2 \
+  --output artifacts/lgbm_only/predictions.parquet
+```
+
+### Benchmark & Comparison Scripts
 
 | Script | Purpose | Default Outputs |
 | :--- | :--- | :--- |
+| `train_tabicl.py` | Standalone TabICLv2-only training, validation, and bundle serialization | `artifacts/tabicl_only/model.pkl`, `model.meta.json` |
+| `predict_tabicl.py` | Standalone TabICLv2-only batch prediction and optional evaluation | `artifacts/tabicl_only/predictions.csv` |
+| `train_lgbm.py` | Standalone LightGBM-only training, optional tuning, and bundle serialization | `artifacts/lgbm_only/model.pkl`, `model.meta.json` |
+| `predict_lgbm.py` | Standalone LightGBM-only batch prediction and optional evaluation | `artifacts/lgbm_only/predictions.csv` |
 | `run_experiment.py` | Single-dataset card-fee OOT run (TabICLv2, LightGBM, HistGBDT) or CML batch scoring/reload | `artifacts/report.md`, decile CSVs, `oot_scored_sample.csv` |
 | `run_scale_comparison.py` | Multi-scale synthetic comparison (`500` / `5k` / `20k` / `100k`) | `sample_data/card_fee_*`, `artifacts/scale_comparison/` |
 | `run_real_bank_benchmark.py` | Real UCI #222 Bank Marketing 4-way benchmark (stratified + chronological OOT) | `sample_data/uci_bank_marketing.parquet`, `artifacts/real_bank/` |
 | `run_credit_default_benchmark.py` | Real Taiwan Credit Card Default 4-way benchmark (+ `limit_bal` exposure lift) | `sample_data/taiwan_credit_default.parquet`, `artifacts/credit_default/` |
 | `run_cpu_benchmark.py` | Isolated pure-CPU CML `4 / 8 vCPU` latency, throughput & Peak RSS profiling | `artifacts/cpu_benchmark/` |
 
-### Interactive Notebooks (`notebooks/`)
+### Interactive Notebooks (`notebooks/` — VS Code Ready)
 
-Run all `sample_data/` and README benchmarks interactively and offline (no Hugging Face, UCI, or OpenML downloads). Each notebook auto-detects the repo root even when opened from `notebooks/`, uses bundled `models/` weights, and defaults to `FAST_MODE = True` for quick CPU verification (set `FAST_MODE = False` to reproduce the full README grid).
+Notebooks are cleanly separated into **TabICLv2-only**, **LightGBM-only**, and **comparison benchmarks** so you can run each model independently in VS Code without cross-importing the other stack (and without macOS dual-`libomp` conflicts). Each notebook auto-detects the repo root from any subfolder.
+
+#### VS Code Kernel Setup
+
+- Local macOS / Linux (`uv`):
+  ```bash
+  uv pip install --python .venv/bin/python ipykernel
+  ```
+- Cloudera CML (via internal Nexus):
+  ```bash
+  PIP_USER=0 .venv/bin/pip install --no-cache-dir ipykernel
+  ```
+Then open any `.ipynb` in VS Code and select `.venv/bin/python` as the notebook kernel.
+
+#### Standalone Model Notebooks
+
+| Notebook | Stack / Isolation | Purpose | Default Outputs |
+| :--- | :--- | :--- | :--- |
+| `notebooks/tabicl/01_train_tabicl.ipynb` | TabICLv2 only (`lightgbm` not imported) | Train, validate & save offline `.pkl` + `.meta.json` | `artifacts/notebooks/tabicl/tabicl_model.pkl` |
+| `notebooks/tabicl/02_predict_tabicl.ipynb` | TabICLv2 only (`lightgbm` not imported) | Reload bundle, batch predict & unlabeled parity check | `artifacts/notebooks/tabicl/predictions.parquet` |
+| `notebooks/lgbm/01_train_lgbm.ipynb` | LightGBM only (`torch`/`tabicl` not imported) | Train (default or `--tune`), feature importance & save | `artifacts/notebooks/lgbm/lgbm_model.pkl` |
+| `notebooks/lgbm/02_predict_lgbm.ipynb` | LightGBM only (`torch`/`tabicl` not imported) | Reload bundle, batch predict & unlabeled parity check | `artifacts/notebooks/lgbm/predictions.parquet` |
+
+#### Benchmark & Comparison Notebooks (`notebooks/benchmarks/`)
+
+Run all `sample_data/` and README benchmarks interactively and offline (defaults to `FAST_MODE = True` for quick CPU verification; set `FAST_MODE = False` to reproduce the full README grid).
 
 | Notebook | Covers | Default `FAST_MODE = True` | Outputs |
 | :--- | :--- | :--- | :--- |
-| `notebooks/01_card_fee_samples.ipynb` | README §1, `card_fee_500.csv`, `card_fee_5k.parquet` (`20k`/`100k` when `False`), save & OOT reload | `500` single + reload, `500`/`5k` scale | `artifacts/notebooks/01_card_fee/` |
-| `notebooks/02_uci_bank_marketing.ipynb` | README §2, `uci_bank_marketing.parquet` (4-way + `chrono_oot`) | `400`, `2000`, `chrono_oot` | `artifacts/notebooks/02_uci_bank/` |
-| `notebooks/03_taiwan_credit_default.ipynb` | README §3, `taiwan_credit_default.parquet` (4-way + `p × limit_bal` lift) | `400`, `2000` | `artifacts/notebooks/03_credit_default/` |
-| `notebooks/04_cml_cpu_profiling.ipynb` | README §4, isolated CPU Peak RSS & `kv` vs `repr` trade-off | `5k` (`kv`, `repr`, `lgbm`) | `artifacts/notebooks/04_cpu_benchmark/` |
-
-To use `.venv` as a Jupyter / VS Code kernel on CML (via internal Nexus):
-
-```bash
-PIP_USER=0 .venv/bin/pip install --no-cache-dir ipykernel
-```
-
-Then select `.venv/bin/python` as the notebook kernel.
+| `notebooks/benchmarks/01_card_fee_samples.ipynb` | README §1, `card_fee_500.csv`, `card_fee_5k.parquet` (`20k`/`100k` when `False`), save & OOT reload | `500` single + reload, `500`/`5k` scale | `artifacts/notebooks/01_card_fee/` |
+| `notebooks/benchmarks/02_uci_bank_marketing.ipynb` | README §2, `uci_bank_marketing.parquet` (4-way + `chrono_oot`) | `400`, `2000`, `chrono_oot` | `artifacts/notebooks/02_uci_bank/` |
+| `notebooks/benchmarks/03_taiwan_credit_default.ipynb` | README §3, `taiwan_credit_default.parquet` (4-way + `p × limit_bal` lift) | `400`, `2000` | `artifacts/notebooks/03_credit_default/` |
+| `notebooks/benchmarks/04_cml_cpu_profiling.ipynb` | README §4, isolated CPU Peak RSS & `kv` vs `repr` trade-off | `5k` (`kv`, `repr`, `lgbm`) | `artifacts/notebooks/04_cpu_benchmark/` |
 
 ### 1. Single-Dataset Experiment & Scored Export (`run_experiment.py`)
 
@@ -317,24 +392,42 @@ Compared against a legacy card-fee baseline (`74,943` cards, `5,277` respondents
 
 ```text
 src/card_fee_tabicl/
-├── data.py              # Synthetic 2024/2025 card-fee generator, Parquet/CSV loader & pool filter
-├── model_store.py       # Local TabICLv2 checkpoint discovery & split-part SHA-256 reassembly
-├── runtime.py           # CML/cgroup CPU detection, thread pinning, KV-cache resolver & chunked scoring
-├── metrics.py           # AUC, Gini, KS, decile/tier tables, AF revenue Lift, agreement & report formatter
-├── pipeline.py          # TabICLv2 vs LightGBM/HistGBDT OOT runner & isolated LightGBM launcher
-├── _lgbm_worker.py      # Standalone LightGBM default/tuned worker (zero torch imports)
-├── benchmark.py         # Multi-scale synthetic generator & TabICLv2 vs LightGBM benchmark
-├── real_eval.py         # Shared 4-way evaluator (TabICLv2, LGBM-Def, LGBM-Tuned, Blend 50/50)
-├── real_bank.py         # UCI #222 Bank Marketing downloader, leakage-safe loader & OOT benchmark
-├── credit_default.py    # Taiwan Credit Card Default downloader, loader & exposure-lift benchmark
-├── cpu_benchmark.py     # CML 4/8 vCPU benchmark orchestrator & pod RAM recommender
-└── _cpu_bench_worker.py # Isolated pure-CPU worker recording true OS Peak RSS (ru_maxrss)
+├── __init__.py          # Lazy PEP 562 re-export facade preserving top-level API compatibility
+├── common/              # Zero torch/tabicl/lightgbm imports at module load
+│   ├── tabular_io.py    # Generic Parquet/CSV I/O, schema inference, metadata_path_for & safe feature prep
+│   ├── evaluation.py    # Binary/multiclass metrics, prediction frame builder & row-sum-normalized log_loss
+│   ├── runtime.py       # CML/cgroup CPU detection, lazy torch thread pinning, KV-cache & subsampling
+│   ├── data.py          # Synthetic 2024/2025 card-fee generator, Parquet/CSV loader & pool filter
+│   └── metrics.py       # AUC, Gini, KS, decile/tier tables, AF revenue Lift, agreement & report formatter
+├── tabicl_model/        # Pure TabICLv2 subpackage (zero LightGBM imports)
+│   ├── model_store.py   # Local TabICLv2 checkpoint discovery & split-part SHA-256 reassembly
+│   ├── service.py       # Standalone TabICLv2 train, CPU-safe save/load bundle, chunked predict & eval
+│   └── runner.py        # Benchmark fit/load/predict runner helpers
+├── lgbm_model/          # Pure LightGBM subpackage (zero torch/tabicl imports)
+│   ├── service.py       # Standalone LightGBM train (default/tuned), feature importance, bundle & predict
+│   ├── runner.py        # Isolated macOS subprocess / lazy in-process launcher for benchmarks
+│   └── _worker.py       # Standalone LightGBM default/tuned worker (zero torch/card_fee_tabicl imports)
+└── benchmarks/          # TabICLv2 vs LightGBM comparison & profiling suite
+    ├── pipeline.py      # TabICLv2 vs LightGBM/HistGBDT OOT runner
+    ├── benchmark.py     # Multi-scale synthetic generator & TabICLv2 vs LightGBM benchmark
+    ├── real_eval.py     # Shared 4-way evaluator (TabICLv2, LGBM-Def, LGBM-Tuned, Blend 50/50)
+    ├── real_bank.py     # UCI #222 Bank Marketing downloader, leakage-safe loader & OOT benchmark
+    ├── credit_default.py # Taiwan Credit Card Default downloader, loader & exposure-lift benchmark
+    ├── cpu_benchmark.py # CML 4/8 vCPU benchmark orchestrator & pod RAM recommender
+    └── _cpu_bench_worker.py # Isolated pure-CPU worker recording true OS Peak RSS (ru_maxrss)
 
 notebooks/
-├── 01_card_fee_samples.ipynb      # Card-fee samples, save/reload & multi-scale comparison
-├── 02_uci_bank_marketing.ipynb    # UCI #222 Bank Marketing 4-way & chronological OOT
-├── 03_taiwan_credit_default.ipynb # Taiwan Credit Card Default 4-way & exposure lift
-└── 04_cml_cpu_profiling.ipynb     # Pure-CPU CML pod Peak RSS & kv/repr profiling
+├── tabicl/
+│   ├── 01_train_tabicl.ipynb          # TabICLv2-only train, validate & save bundle
+│   └── 02_predict_tabicl.ipynb        # TabICLv2-only reload & batch prediction
+├── lgbm/
+│   ├── 01_train_lgbm.ipynb            # LightGBM-only train, feature importance & save bundle
+│   └── 02_predict_lgbm.ipynb          # LightGBM-only reload & batch prediction
+└── benchmarks/
+    ├── 01_card_fee_samples.ipynb      # Card-fee samples, save/reload & multi-scale comparison
+    ├── 02_uci_bank_marketing.ipynb    # UCI #222 Bank Marketing 4-way & chronological OOT
+    ├── 03_taiwan_credit_default.ipynb # Taiwan Credit Card Default 4-way & exposure lift
+    └── 04_cml_cpu_profiling.ipynb     # Pure-CPU CML pod Peak RSS & kv/repr profiling
 
 wheels/
 ├── torch-2.6.0+cpu-cp310-cp310-linux_x86_64.whl.part00..part04 # Split CPU PyTorch wheel (BSD-3-Clause)
@@ -343,9 +436,11 @@ wheels/
 └── SHA256SUMS
 ```
 
-Tests (`uv run pytest -v`, **18 tests**, fully offline using bundled `models/` weights):
+Tests (`uv run pytest -v`, **31 tests**, fully offline using bundled `models/` weights):
+- `tests/test_tabicl_train_predict.py` — TabICLv2-only binary/multiclass train & predict, nullable dtypes, KV modes, CPU-safe pickle, CLI smoke & strict module import isolation
+- `tests/test_lgbm_train_predict.py` — Isolated-subprocess LightGBM-only binary/tuned/multiclass train & predict, nullable dtypes, category alignment, feature importance & CLI smoke
 - `tests/test_metrics_and_data.py` — legacy baseline math check, pool/leakage hygiene, TabICLv2 smoke
-- `tests/test_cml_runtime.py` — cgroup CPU detection, KV-cache policy, Parquet/CSV loading & offline reload
+- `tests/test_cml_runtime.py` — cgroup CPU detection, KV-cache policy, Parquet/CSV loading, offline reload & all 8 notebook syntax/nbformat checks
 - `tests/test_scale_comparison.py` — multi-scale sample generation & LightGBM/TabICLv2 context-cap check
 - `tests/test_real_bank.py` — UCI Bank Marketing hygiene & 4-way stratified/OOT smoke
 - `tests/test_credit_default.py` — Taiwan Credit Card Default hygiene & 4-way exposure-lift smoke

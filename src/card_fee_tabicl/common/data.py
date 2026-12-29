@@ -7,6 +7,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .tabular_io import read_tabular
+
 CARD_TIERS = ["Classic", "Gold", "Platinum", "Signature", "Infinite"]
 TIER_AF_HKD = {
     "Classic": 600.0,
@@ -290,31 +292,7 @@ def _normalize_bool_series(series: pd.Series) -> pd.Series:
 
 
 def _read_tabular_path(path: Path) -> pd.DataFrame:
-    if not path.exists():
-        raise FileNotFoundError(f"Dataset path not found: {path}")
-
-    if path.is_dir():
-        parquet_files = sorted(
-            f for f in path.rglob("*") if f.is_file() and f.suffix.lower() in {".parquet", ".pq"}
-        )
-        if parquet_files:
-            return pd.read_parquet(path)
-        csv_files = sorted(
-            f
-            for f in path.rglob("*")
-            if f.is_file() and (f.suffix.lower() == ".csv" or "".join(f.suffixes[-2:]).lower() == ".csv.gz")
-        )
-        if csv_files:
-            return pd.concat([pd.read_csv(f) for f in csv_files], ignore_index=True)
-        raise ValueError(f"No Parquet or CSV files found under directory: {path}")
-
-    suffix = path.suffix.lower()
-    suffixes = "".join(path.suffixes[-2:]).lower()
-    if suffix in {".parquet", ".pq"}:
-        return pd.read_parquet(path)
-    if suffix == ".csv" or suffixes == ".csv.gz":
-        return pd.read_csv(path)
-    raise ValueError(f"Unsupported dataset format for {path}. Expected .parquet, .pq, .csv, or .csv.gz.")
+    return read_tabular(path)
 
 
 def load_card_fee_dataset(path: str | Path) -> pd.DataFrame:

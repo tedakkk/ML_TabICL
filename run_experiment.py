@@ -37,7 +37,7 @@ def main() -> None:
         action="store_true",
         help="Embed pretrained weights inside --save-model for fully self-contained offline reload",
     )
-    parser.add_argument("--skip-baseline", action="store_true", help="Skip HistGBDT baseline fit/predict")
+    parser.add_argument("--skip-baseline", action="store_true", help="Skip LightGBM and HistGBDT baseline fit/predict")
     parser.add_argument("--output-format", type=str, choices=["csv", "parquet"], default="csv")
     parser.add_argument("--full-scored", action="store_true", help="Write all scored OOT rows instead of head(200)")
     parser.add_argument("--seed", type=int, default=42)

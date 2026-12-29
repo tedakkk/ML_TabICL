@@ -308,10 +308,14 @@ def test_notebooks_valid_nbformat_and_python_syntax() -> None:
     repo_root = Path(__file__).resolve().parents[1]
     nb_dir = repo_root / "notebooks"
     expected = (
-        "01_card_fee_samples.ipynb",
-        "02_uci_bank_marketing.ipynb",
-        "03_taiwan_credit_default.ipynb",
-        "04_cml_cpu_profiling.ipynb",
+        "tabicl/01_train_tabicl.ipynb",
+        "tabicl/02_predict_tabicl.ipynb",
+        "lgbm/01_train_lgbm.ipynb",
+        "lgbm/02_predict_lgbm.ipynb",
+        "benchmarks/01_card_fee_samples.ipynb",
+        "benchmarks/02_uci_bank_marketing.ipynb",
+        "benchmarks/03_taiwan_credit_default.ipynb",
+        "benchmarks/04_cml_cpu_profiling.ipynb",
     )
     for name in expected:
         path = nb_dir / name

@@ -2,19 +2,17 @@
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 from sklearn.metrics import brier_score_loss
-from tabicl import TabICLClassifier
 
-from .metrics import compare_predictions, evaluate_ranking
-from .model_store import TABICL_V2_CHECKPOINT, resolve_tabicl_model_path
-from .pipeline import _fit_predict_lgbm, _fit_predict_lgbm_tuned
-from .runtime import predict_proba_chunked, resolve_kv_cache_mode, stratified_subsample
+from ..common.metrics import compare_predictions, evaluate_ranking
+from ..common.runtime import stratified_subsample
+from ..lgbm_model.runner import fit_predict_lgbm, fit_predict_lgbm_tuned
+from ..tabicl_model.runner import fit_predict_tabicl
 
 
 def train_label_and_order(size: int | None, n_full: int) -> tuple[str, str]:
@@ -67,35 +65,27 @@ def evaluate_real_regime(
     else:
         realized_value = y_test.astype(float)
 
-    effective_model_path = resolve_tabicl_model_path(model_path)
-    resolved_kv = resolve_kv_cache_mode(
-        kv_cache,
-        n_train_rows=len(tabicl_train_df),
-        n_oot_rows=len(test_df),
-        score_chunk_size=score_chunk_size,
-        will_save_model=False,
-    )
-    tabicl = TabICLClassifier(
+    tabicl_out = fit_predict_tabicl(
+        X_tab,
+        y_tab,
+        X_test,
+        seed=seed,
+        device=device,
         n_estimators=n_estimators,
         batch_size=batch_size,
-        kv_cache=resolved_kv,
-        model_path=effective_model_path,
+        kv_cache=kv_cache,
+        threads=threads,
+        score_chunk_size=score_chunk_size,
+        model_path=model_path,
         allow_auto_download=allow_auto_download,
-        checkpoint_version=TABICL_V2_CHECKPOINT,
-        device=device,
-        random_state=seed,
-        n_jobs=threads,
+        save_model_path=None,
     )
-    t0 = time.perf_counter()
-    tabicl.fit(X_tab, y_tab)
-    t_tab_fit = time.perf_counter() - t0
+    p_tabicl = tabicl_out["probs"]
+    t_tab_fit = tabicl_out["fit_s"]
+    t_tab_pred = tabicl_out["predict_s"]
 
-    t1 = time.perf_counter()
-    p_tabicl = predict_proba_chunked(tabicl, X_test, chunk_size=score_chunk_size)
-    t_tab_pred = time.perf_counter() - t1
-
-    p_lgbm, t_lgb_fit, t_lgb_pred = _fit_predict_lgbm(X_lgb, y_lgb, X_test, seed=seed, n_jobs=threads)
-    p_lgbm_tuned, t_tuned_fit, t_tuned_pred, tuned_meta = _fit_predict_lgbm_tuned(
+    p_lgbm, t_lgb_fit, t_lgb_pred = fit_predict_lgbm(X_lgb, y_lgb, X_test, seed=seed, n_jobs=threads)
+    p_lgbm_tuned, t_tuned_fit, t_tuned_pred, tuned_meta = fit_predict_lgbm_tuned(
         X_lgb, y_lgb, X_test, seed=seed, n_jobs=threads, temporal_val=temporal_val
     )
     p_blend = 0.5 * p_tabicl + 0.5 * p_lgbm_tuned
@@ -201,7 +191,7 @@ def evaluate_real_regime(
 
     return {
         "row": row,
-        "device": str(getattr(tabicl, "device_", device or "auto")),
+        "device": tabicl_out["device"],
         "tabicl_res": tab_res,
         "lgbm_res": lgb_res,
         "lgbm_tuned_res": tuned_res,

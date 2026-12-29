@@ -13,7 +13,7 @@ import pandas as pd
 from sklearn.model_selection import train_test_split
 
 from .real_eval import evaluate_real_regime, train_label_and_order
-from .runtime import configure_cpu_threads, stratified_subsample
+from ..common.runtime import configure_cpu_threads, stratified_subsample
 
 UCI_BANK_MARKETING_URL = "https://archive.ics.uci.edu/static/public/222/bank+marketing.zip"
 UCI_BANK_INNER_ZIP = "bank-additional.zip"

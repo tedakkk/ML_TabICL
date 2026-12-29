@@ -12,7 +12,7 @@ from typing import Any, Sequence
 
 import pandas as pd
 
-from .model_store import resolve_tabicl_model_path
+from ..tabicl_model.model_store import resolve_tabicl_model_path
 
 
 @dataclass(frozen=True)

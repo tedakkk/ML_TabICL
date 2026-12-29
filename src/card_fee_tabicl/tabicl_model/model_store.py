@@ -25,7 +25,7 @@ def _file_has_valid_size(path: Path, expected_size: int | None) -> bool:
 def _default_search_dirs() -> list[Path]:
     candidates = [
         Path.cwd() / "models",
-        Path(__file__).resolve().parents[2] / "models",
+        Path(__file__).resolve().parents[3] / "models",
     ]
     seen: set[Path] = set()
     unique: list[Path] = []

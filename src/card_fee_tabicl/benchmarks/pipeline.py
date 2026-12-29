@@ -1,11 +1,7 @@
-"""TabICLv2 vs HistGradientBoosting out-of-time card annual fee pipeline."""
+"""TabICLv2 vs LightGBM/HistGradientBoosting out-of-time card annual fee pipeline."""
 
 from __future__ import annotations
 
-import json
-import subprocess
-import sys
-import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -13,23 +9,18 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import HistGradientBoostingClassifier
-from tabicl import TabICLClassifier
 
-from .data import (
+from ..common.data import (
     FEATURE_COLS,
     METADATA_AND_TARGET_COLS,
     filter_eligible_pool,
     generate_card_fee_dataset,
     load_card_fee_dataset,
 )
-from .metrics import compare_predictions, evaluate_ranking, format_report
-from .model_store import TABICL_V2_CHECKPOINT, resolve_tabicl_model_path
-from .runtime import (
-    configure_cpu_threads,
-    predict_proba_chunked,
-    resolve_kv_cache_mode,
-    stratified_subsample,
-)
+from ..common.metrics import compare_predictions, evaluate_ranking, format_report
+from ..common.runtime import configure_cpu_threads, stratified_subsample
+from ..lgbm_model.runner import fit_predict_lgbm
+from ..tabicl_model.runner import fit_predict_tabicl, load_predict_tabicl
 
 SCORED_META_COLS = [
     "card_id",
@@ -41,93 +32,6 @@ SCORED_META_COLS = [
     "y_pay_and_retain",
     "realized_af_hkd",
 ]
-
-
-def _run_lgbm_worker(
-    X_train: pd.DataFrame,
-    y_train: np.ndarray,
-    X_oot: pd.DataFrame,
-    *,
-    seed: int,
-    n_jobs: int,
-    mode: str = "default",
-    temporal_val: bool = False,
-) -> tuple[np.ndarray, float, float, dict[str, Any]]:
-    """Run LightGBM isolated on macOS (avoids Homebrew/PyTorch libomp crash) or lazily in-process elsewhere."""
-    # ponytail: isolate LightGBM in a clean subprocess on darwin because loading Homebrew libomp alongside
-    # PyTorch/sklearn bundled libomp segfaults or deadlocks with multi-threaded OpenMP.
-    if sys.platform == "darwin":
-        worker_script = Path(__file__).with_name("_lgbm_worker.py")
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            tmp = Path(tmp_dir)
-            train_pq = tmp / "train.parquet"
-            oot_pq = tmp / "oot.parquet"
-            out_npy = tmp / "pred.npy"
-            train_tmp = X_train.copy()
-            train_tmp["__target__"] = y_train
-            train_tmp.to_parquet(train_pq, index=False)
-            X_oot.to_parquet(oot_pq, index=False)
-            proc = subprocess.run(
-                [
-                    sys.executable,
-                    str(worker_script),
-                    str(train_pq),
-                    str(oot_pq),
-                    str(out_npy),
-                    str(seed),
-                    str(n_jobs),
-                    mode,
-                    "1" if temporal_val else "0",
-                ],
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-            payload = json.loads(proc.stdout.strip().splitlines()[-1])
-            p_lgbm = np.load(out_npy)
-            return p_lgbm, float(payload["fit_s"]), float(payload["predict_s"]), dict(payload.get("meta") or {})
-
-    if mode == "tuned":
-        from ._lgbm_worker import fit_predict_lgbm_tuned_inprocess
-
-        return fit_predict_lgbm_tuned_inprocess(
-            X_train, y_train, X_oot, seed=seed, n_jobs=n_jobs, temporal_val=temporal_val
-        )
-
-    from ._lgbm_worker import fit_predict_lgbm_inprocess
-
-    p_lgbm, t_fit, t_pred = fit_predict_lgbm_inprocess(X_train, y_train, X_oot, seed=seed, n_jobs=n_jobs)
-    return p_lgbm, t_fit, t_pred, {}
-
-
-def _fit_predict_lgbm(
-    X_train: pd.DataFrame,
-    y_train: np.ndarray,
-    X_oot: pd.DataFrame,
-    *,
-    seed: int,
-    n_jobs: int,
-) -> tuple[np.ndarray, float, float]:
-    """Run default LightGBM baseline."""
-    p_lgbm, t_fit, t_pred, _ = _run_lgbm_worker(
-        X_train, y_train, X_oot, seed=seed, n_jobs=n_jobs, mode="default"
-    )
-    return p_lgbm, t_fit, t_pred
-
-
-def _fit_predict_lgbm_tuned(
-    X_train: pd.DataFrame,
-    y_train: np.ndarray,
-    X_oot: pd.DataFrame,
-    *,
-    seed: int,
-    n_jobs: int,
-    temporal_val: bool = False,
-) -> tuple[np.ndarray, float, float, dict[str, Any]]:
-    """Run regularized LightGBM tuned via early stopping (temporal tail or stratified CV)."""
-    return _run_lgbm_worker(
-        X_train, y_train, X_oot, seed=seed, n_jobs=n_jobs, mode="tuned", temporal_val=temporal_val
-    )
 
 
 def run_oot_experiment(
@@ -185,49 +89,40 @@ def run_oot_experiment(
     X_oot = oot_df[FEATURE_COLS]
     billed_af_oot = pd.to_numeric(oot_df["billed_af_hkd"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
 
-    t0 = time.perf_counter()
     if load_model_path is not None:
-        tabicl = TabICLClassifier.load(load_model_path, device=device)
-        tabicl.batch_size = batch_size
-        tabicl.n_jobs = threads
-        t_fit = time.perf_counter() - t0
-        resolved_kv: bool | str = getattr(tabicl, "cache_mode_", None) or False
+        tabicl_out = load_predict_tabicl(
+            load_model_path,
+            X_oot,
+            device=device,
+            batch_size=batch_size,
+            threads=threads,
+            score_chunk_size=score_chunk_size,
+        )
     else:
-        effective_model_path = resolve_tabicl_model_path(model_path)
         X_train = tabicl_train_df[FEATURE_COLS]
         y_train = tabicl_train_df["y_pay_and_retain"].to_numpy(dtype=int)
-        resolved_kv = resolve_kv_cache_mode(
-            kv_cache,
-            n_train_rows=len(tabicl_train_df),
-            n_oot_rows=len(oot_df),
-            score_chunk_size=score_chunk_size,
-            will_save_model=save_model_path is not None,
-        )
-        tabicl = TabICLClassifier(
+        tabicl_out = fit_predict_tabicl(
+            X_train,
+            y_train,
+            X_oot,
+            seed=seed,
+            device=device,
             n_estimators=n_estimators,
             batch_size=batch_size,
-            kv_cache=resolved_kv,
-            model_path=effective_model_path,
+            kv_cache=kv_cache,
+            threads=threads,
+            score_chunk_size=score_chunk_size,
+            model_path=model_path,
             allow_auto_download=allow_auto_download,
-            checkpoint_version=TABICL_V2_CHECKPOINT,
-            device=device,
-            random_state=seed,
-            n_jobs=threads,
+            save_model_path=save_model_path,
+            save_model_weights=save_model_weights,
         )
-        tabicl.fit(X_train, y_train)
-        t_fit = time.perf_counter() - t0
-        if save_model_path is not None:
-            has_cache = bool(resolved_kv)
-            tabicl.save(
-                save_model_path,
-                save_model_weights=save_model_weights,
-                save_kv_cache=has_cache,
-                save_training_data=not has_cache,
-            )
 
-    t1 = time.perf_counter()
-    p_tabicl = predict_proba_chunked(tabicl, X_oot, chunk_size=score_chunk_size)
-    t_pred = time.perf_counter() - t1
+    tabicl = tabicl_out["clf"]
+    p_tabicl = tabicl_out["probs"]
+    t_fit = tabicl_out["fit_s"]
+    t_pred = tabicl_out["predict_s"]
+    resolved_kv = tabicl_out["kv_cache"]
 
     p_lgbm: np.ndarray | None = None
     expected_af_lgbm: np.ndarray | None = None
@@ -242,7 +137,7 @@ def run_oot_experiment(
         X_train_full = full_train_df[FEATURE_COLS]
         y_train_full = full_train_df["y_pay_and_retain"].to_numpy(dtype=int)
 
-        p_lgbm, t_lgbm_fit, t_lgbm_pred = _fit_predict_lgbm(
+        p_lgbm, t_lgbm_fit, t_lgbm_pred = fit_predict_lgbm(
             X_train_full, y_train_full, X_oot, seed=seed, n_jobs=threads
         )
         expected_af_lgbm = p_lgbm * billed_af_oot
@@ -347,7 +242,7 @@ def run_oot_experiment(
         },
         "runtime": {
             "threads": threads,
-            "device": str(getattr(tabicl, "device_", device or "auto")),
+            "device": tabicl_out["device"],
             "n_estimators": int(getattr(tabicl, "n_estimators", n_estimators)),
             "batch_size": batch_size,
             "kv_cache": resolved_kv,

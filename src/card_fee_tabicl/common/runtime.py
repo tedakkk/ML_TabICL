@@ -8,7 +8,6 @@ from typing import Any, Mapping
 
 import numpy as np
 import pandas as pd
-import torch
 from sklearn.model_selection import train_test_split
 
 _DEFAULT_CGROUP_V2_CPU_MAX = Path("/sys/fs/cgroup/cpu.max")
@@ -88,8 +87,8 @@ def detect_container_cpus(
     return min(detected, host_cpus) if is_default_system else detected
 
 
-def configure_cpu_threads(n_jobs: int | None = None) -> int:
-    """Pin BLAS/OpenMP and PyTorch intra-op threads to container vCPU quota.
+def configure_cpu_threads(n_jobs: int | None = None, *, configure_torch: bool = True) -> int:
+    """Pin BLAS/OpenMP (and optionally PyTorch intra-op) threads to container vCPU quota.
 
     Passing ``n_jobs=None`` or ``n_jobs <= 0`` (including ``-1``) intentionally resolves
     to the detected container quota to avoid host-core oversubscription in Kubernetes/CML.
@@ -98,11 +97,14 @@ def configure_cpu_threads(n_jobs: int | None = None) -> int:
     val = str(threads)
     for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
         os.environ[var] = val
-    torch.set_num_threads(threads)
-    try:
-        torch.set_num_interop_threads(1)
-    except RuntimeError:
-        pass
+    if configure_torch:
+        import torch
+
+        torch.set_num_threads(threads)
+        try:
+            torch.set_num_interop_threads(1)
+        except RuntimeError:
+            pass
     return threads
 
 

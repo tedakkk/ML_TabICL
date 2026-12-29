@@ -8,7 +8,7 @@ from typing import Any, Sequence
 
 import pandas as pd
 
-from .data import generate_card_fee_dataset
+from ..common.data import generate_card_fee_dataset
 from .pipeline import run_oot_experiment
 
 

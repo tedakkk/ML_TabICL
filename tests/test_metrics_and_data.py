@@ -16,7 +16,7 @@ from card_fee_tabicl import (
     generate_card_fee_dataset,
     resolve_tabicl_model_path,
 )
-from card_fee_tabicl.data import METADATA_AND_TARGET_COLS
+from card_fee_tabicl.common.data import METADATA_AND_TARGET_COLS
 
 
 def test_decile_metrics_match_work_ml_ppt_baseline() -> None:

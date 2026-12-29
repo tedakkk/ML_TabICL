@@ -163,7 +163,7 @@ def fit_predict_lgbm_tuned_inprocess(
 def main(argv: list[str]) -> None:
     if len(argv) not in {6, 8}:
         raise SystemExit(
-            "Usage: _lgbm_worker.py <train_parquet> <oot_parquet> <out_npy> <seed> <n_jobs> [mode temporal_val]"
+            "Usage: _worker.py <train_parquet> <oot_parquet> <out_npy> <seed> <n_jobs> [mode temporal_val]"
         )
     train_parquet = Path(argv[1])
     oot_parquet = Path(argv[2])
